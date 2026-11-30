@@ -189,9 +189,9 @@ def _build_from_entry(entry: Any) -> Build:
     size = entry.get("size")
     released = entry.get("released")
 
-    # A plain three-number version is what the root VERSION file is pinned to
-    # (tests/test_release_consistency.py), and refusing anything else here means a
-    # version carrying the +HIL marker cannot even be listed, let alone selected.
+    # Firmware releases carry a plain three-number version, and refusing anything
+    # else here means a version carrying the +HIL marker cannot even be listed, let
+    # alone selected. tests/test_firmware_manifest.py checks that refusal.
     _require(
         isinstance(version, str) and _SEMVER.fullmatch(version) is not None,
         f"version {version!r} is not a plain x.y.z version",

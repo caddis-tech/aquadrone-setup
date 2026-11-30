@@ -62,7 +62,9 @@ PICO_USB_VID = 0x2E8A  # Raspberry Pi Trading Ltd — same VID whether in BOOTSE
 # Firmware artifacts are named for the version inside them (AquaD_Pico_v1.0.3.uf2)
 # by CMakeLists.txt's OUTPUT_NAME. This glob has to stay in step with that naming:
 # if the two ever drift, the app silently finds no firmware and every tech has to
-# browse for the file by hand. tests/test_release_consistency.py pins them together.
+# browse for the file by hand. Nothing here can see the firmware's build, so no test
+# catches that drift. tests/test_firmware_manifest.py only checks that the names this
+# app gives its own downloads (Build.local_filename) still match.
 #
 # Deliberately NOT the same constant as build_manifest.PUBLISHABLE_GLOB, which happens
 # to have the same value today. That one decides what CI is allowed to publish; this

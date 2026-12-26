@@ -206,6 +206,14 @@ def test_a_newer_tag_is_reported_rather_than_quietly_downgraded():
     assert "newer" in _finding(report, provisioning.CHECK_VERSION).message
 
 
+def test_a_boat_on_0_9_2_is_never_offered_an_older_release():
+    # The vendored Dockerfile once lagged at 0.9.0, so the fix offered to these
+    # boats was a downgrade. A floor, so a later MANTA Link release still passes.
+    report = provisioning.audit(_boat(tag="0.9.2"))
+
+    assert "newer" not in _finding(report, provisioning.CHECK_VERSION).message
+
+
 def test_a_tag_that_is_not_a_version_is_reported_not_assumed_current():
     report = provisioning.audit(_boat(tag="latest"))
 

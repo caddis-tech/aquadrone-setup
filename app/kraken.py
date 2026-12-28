@@ -354,24 +354,6 @@ def install_extension(host: str, source: dict, timeout: float = INSTALL_TIMEOUT)
     return _request(host, "/extension/install", method="POST", body=source, timeout=timeout)
 
 
-def update_extension_to_version(
-    host: str, identifier: str, version: str, timeout: float = INSTALL_TIMEOUT
-) -> str:
-    """Move an installed extension to another tag, leaving its settings alone.
-
-    Only safe when the boat's permissions have already been checked and are
-    correct: this endpoint takes no body, so it cannot repair them. Anything that
-    needs the permissions changed goes through install_extension() instead.
-    """
-    return _request(
-        host,
-        "/extension/update_to_version",
-        method="POST",
-        params={"extension_identifier": identifier, "new_version": version},
-        timeout=timeout,
-    )
-
-
 def enable_extension(host: str, identifier: str, timeout: float = REQUEST_TIMEOUT) -> str:
     """Start a disabled extension.
 

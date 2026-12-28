@@ -476,7 +476,9 @@ class DroneSetupApp(tk.Tk):
         self.after(0, self._confirm_provision, host, report)
 
     def _confirm_provision(self, host: str, report: provisioning.AuditReport):
-        if report.ok:
+        # The plan, not the findings: a boat ahead of this tool fails the version
+        # check and still has nothing this tool should do to it.
+        if not report.actions:
             self._log("Nothing to do. The vehicle was not changed.")
             self._set_vehicle_buttons("normal")
             return

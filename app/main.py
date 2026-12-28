@@ -486,7 +486,8 @@ class DroneSetupApp(tk.Tk):
         self.after(0, self._confirm_provision, host, provisioning.with_token(report, token))
 
     def _confirm_provision(self, host: str, report: provisioning.AuditReport):
-        # The plan, not the findings: a pasted token gives a healthy boat work to do.
+        # The plan, not the findings: a pasted token gives a healthy boat work to do,
+        # and a boat ahead of this tool fails a check with nothing to be done to it.
         if not report.actions:
             self._log("Nothing to do. The vehicle was not changed.")
             self._set_vehicle_buttons("normal")

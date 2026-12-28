@@ -29,10 +29,11 @@ from kraken import InstalledExtension
 
 # What to do about what the audit found. A reinstall sends the whole
 # ExtensionSource body, so it fixes permissions, image and tag together and
-# leaves the extension enabled; an update only moves the tag.
+# leaves the extension enabled. Kraken's own update_to_version is not used: it
+# looks the version up in BlueOS's public catalog, which MANTA Link is not in,
+# so on every boat it answers "not found".
 ACTION_INSTALL = "install"
 ACTION_REINSTALL = "reinstall"
-ACTION_UPDATE = "update"
 ACTION_ENABLE = "enable"
 
 # Stable names for what was checked, so tests and logs refer to the same thing.
@@ -110,7 +111,7 @@ def audit(extension: InstalledExtension | None) -> AuditReport:
         _version_finding(extension),
         _enabled_finding(extension),
     )
-    return AuditReport(extension, findings, _actions_for(findings))
+    return AuditReport(extension, findings, _actions_for(extension, findings))
 
 
 def _image_finding(extension: InstalledExtension) -> Finding:
@@ -226,16 +227,27 @@ def _semver(tag: str) -> tuple[int, ...] | None:
     return tuple(int(part) for part in match.groups()) if match else None
 
 
+def _is_ahead_of_this_tool(extension: InstalledExtension) -> bool:
+    installed = _semver(extension.tag)
+    current = _semver(extension_settings.read_extension_version())
+    return installed is not None and current is not None and installed > current
+
+
 def _version_finding(extension: InstalledExtension) -> Finding:
     expected = extension_settings.read_extension_version()
     if extension.tag == expected:
         return Finding(CHECK_VERSION, True, f"running {expected}, the current tag.")
 
-    installed, current = _semver(extension.tag), _semver(expected)
-    if installed is None or current is None:
-        direction = "which this tool cannot compare to"
-    else:
-        direction = "which is newer than" if installed > current else "which is older than"
+    if _is_ahead_of_this_tool(extension):
+        return Finding(
+            CHECK_VERSION,
+            False,
+            f"running {extension.tag}, which is newer than the {expected} this tool "
+            "installs. Get the latest DroneSetup before changing this boat.",
+        )
+
+    comparable = _semver(extension.tag) is not None and _semver(expected) is not None
+    direction = "which is older than" if comparable else "which this tool cannot compare to"
     return Finding(
         CHECK_VERSION,
         False,
@@ -254,33 +266,31 @@ def _enabled_finding(extension: InstalledExtension) -> Finding:
     )
 
 
-def _actions_for(findings: tuple[Finding, ...]) -> tuple[str, ...]:
-    """What to do about the findings, in the order to do it.
+def _actions_for(
+    extension: InstalledExtension, findings: tuple[Finding, ...]
+) -> tuple[str, ...]:
+    """What to do about the findings.
 
-    Anything wrong with the image or its permissions needs the full body, which
-    carries the right tag and leaves the extension enabled, so a reinstall is the
-    whole plan. Only when those are already correct is the tag-only update safe:
-    that endpoint takes no body and so cannot repair permissions.
+    A reinstall carries the right image, permissions and tag, and leaves the
+    extension enabled, so it is the whole plan whenever any of those is wrong. A
+    boat whose only fault is being ahead of this tool is left alone: a reinstall
+    would put the older version back.
     """
     failed = {finding.check for finding in findings if not finding.ok}
     if CHECK_IMAGE in failed or CHECK_PERMISSIONS in failed:
         return (ACTION_REINSTALL,)
-
-    actions = []
-    if CHECK_VERSION in failed:
-        actions.append(ACTION_UPDATE)
-    if CHECK_ENABLED in failed:
-        actions.append(ACTION_ENABLE)
-    return tuple(actions)
+    if CHECK_VERSION in failed and not _is_ahead_of_this_tool(extension):
+        return (ACTION_REINSTALL,)
+    return (ACTION_ENABLE,) if CHECK_ENABLED in failed else ()
 
 
 def with_token(report: AuditReport, token: str | None) -> AuditReport:
     """The report with its plan changed to deliver a pasted token. Pure.
 
-    Only the install request has a body to carry a token: Kraken's version-only
-    update and enable take none. So a plan that would do nothing, update or enable
-    becomes a reinstall, whose body also carries the current tag and leaves the
-    extension enabled. No token, and the report comes back unchanged.
+    Only the install request has a body to carry a token: enable takes none. So a
+    plan that would do nothing or enable becomes a reinstall, whose body also
+    carries this tool's tag and leaves the extension enabled. No token, and the
+    report comes back unchanged.
     """
     if token is None:
         return report
@@ -298,7 +308,6 @@ def describe_actions(actions: tuple[str, ...]) -> str:
             f"Reinstall {extension_settings.EXTENSION_NAME} {tag} with the full "
             "permissions block"
         ),
-        ACTION_UPDATE: f"Update to {tag}",
         ACTION_ENABLE: "Enable the extension",
     }
     return "; ".join(wording[action] for action in actions) if actions else "Nothing to do"
@@ -308,9 +317,19 @@ def describe_plan(report: AuditReport) -> str:
     """What Install / Repair is about to do, token included, for the tech to agree to.
 
     Names the token by its fingerprint only, the same one MANTA Link logs when it
-    loads a token, so the tech can match the two later.
+    loads a token, so the tech can match the two later. Says so when a reinstall
+    would put an older MANTA Link on a boat that is ahead of this tool.
     """
     described = describe_actions(report.actions)
+    if (
+        report.extension is not None
+        and ACTION_REINSTALL in report.actions
+        and _is_ahead_of_this_tool(report.extension)
+    ):
+        described += (
+            f". WARNING: this is a DOWNGRADE, because the boat runs {report.extension.tag}. "
+            "Cancel and get the latest DroneSetup instead"
+        )
     if report.device_token is None:
         return described
     fingerprint = extension_settings.token_fingerprint(report.device_token)
@@ -355,7 +374,6 @@ def apply_plan(host: str, report: AuditReport, log: LogCallback) -> None:
     is exactly what the tech was shown and agreed to.
     """
     identifier = extension_settings.EXTENSION_IDENTIFIER
-    tag = extension_settings.read_extension_version()
 
     for action in report.actions:
         if action in (ACTION_INSTALL, ACTION_REINSTALL):
@@ -366,9 +384,6 @@ def apply_plan(host: str, report: AuditReport, log: LogCallback) -> None:
                 log(f"  Setting the device token, fingerprint {fingerprint}.")
             source = extension_settings.build_extension_source(existing_env, report.device_token)
             kraken.install_extension(host, source)
-        elif action == ACTION_UPDATE:
-            log(f"  Updating {identifier} to {tag}...")
-            kraken.update_extension_to_version(host, identifier, tag)
         elif action == ACTION_ENABLE:
             log(f"  Enabling {identifier}...")
             kraken.enable_extension(host, identifier)

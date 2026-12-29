@@ -345,16 +345,6 @@ def test_installing_posts_the_whole_body_as_json(monkeypatch):
     assert json.loads(seen["body"]) == source
 
 
-def test_updating_passes_the_identifier_and_version_as_query_parameters(monkeypatch):
-    seen = _fake_urlopen(monkeypatch, b"ok")
-
-    kraken.update_extension_to_version("blueos.local", "caddis.manta-link", "0.9.0")
-
-    assert seen["method"] == "POST"
-    assert "extension_identifier=caddis.manta-link" in seen["url"]
-    assert "new_version=0.9.0" in seen["url"]
-
-
 def test_nothing_secret_is_ever_put_in_a_url(monkeypatch):
     """Query parameters land in request logs. Only public strings go there.
 

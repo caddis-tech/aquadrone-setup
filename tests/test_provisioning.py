@@ -122,8 +122,7 @@ def test_settings_holding_only_an_env_are_not_called_empty():
     assert "no Pico present" in message
 
 
-def test_empty_permissions_are_repaired_by_a_reinstall_not_an_update():
-    # update_to_version takes no body, so it cannot write permissions at all.
+def test_empty_permissions_are_repaired_by_a_reinstall():
     report = provisioning.audit(_boat(user_permissions_raw="{}"))
 
     assert report.actions == (provisioning.ACTION_REINSTALL,)
@@ -195,15 +194,23 @@ def test_an_older_tag_is_drift_and_says_which_direction():
     finding = _finding(report, provisioning.CHECK_VERSION)
     assert not finding.ok
     assert "older" in finding.message
-    assert report.actions == (provisioning.ACTION_UPDATE,)
+    assert report.actions == (provisioning.ACTION_REINSTALL,)
 
 
 def test_a_newer_tag_is_reported_rather_than_quietly_downgraded():
     # A boat ahead of this exe is a real situation, and rolling it back silently
-    # is the wrong answer. Say so and let the tech decide.
+    # is the wrong answer. Say so, and what to do about it.
     report = provisioning.audit(_boat(tag="99.0.0"))
 
     assert "newer" in _finding(report, provisioning.CHECK_VERSION).message
+
+
+def test_a_boat_on_0_9_2_is_never_offered_an_older_release():
+    # The vendored Dockerfile once lagged at 0.9.0, so the fix offered to these
+    # boats was a downgrade. A floor, so a later MANTA Link release still passes.
+    report = provisioning.audit(_boat(tag="0.9.2"))
+
+    assert "newer" not in _finding(report, provisioning.CHECK_VERSION).message
 
 
 def test_a_tag_that_is_not_a_version_is_reported_not_assumed_current():
@@ -214,12 +221,17 @@ def test_a_tag_that_is_not_a_version_is_reported_not_assumed_current():
     assert "cannot compare" in finding.message
 
 
-def test_version_drift_alone_does_not_trigger_a_reinstall():
-    # The permissions are already right; sending the whole body would risk
-    # replacing them for no reason.
-    report = provisioning.audit(_boat(tag="0.1.0"))
+def test_a_boat_ahead_of_this_tool_is_never_downgraded():
+    report = provisioning.audit(_boat(tag="99.0.0"))
 
-    assert report.actions == (provisioning.ACTION_UPDATE,)
+    assert not report.ok
+    assert report.actions == ()
+
+
+def test_a_disabled_boat_ahead_of_this_tool_is_only_enabled():
+    report = provisioning.audit(_boat(tag="99.0.0", enabled=False))
+
+    assert report.actions == (provisioning.ACTION_ENABLE,)
 
 
 # -- The rest ----------------------------------------------------------------
@@ -294,9 +306,6 @@ class _RecordingKraken:
     def install_extension(self, host, source, timeout=None):
         self.calls.append(("install", host, source))
 
-    def update_extension_to_version(self, host, identifier, version, timeout=None):
-        self.calls.append(("update", host, identifier, version))
-
     def enable_extension(self, host, identifier, timeout=None):
         self.calls.append(("enable", host, identifier))
 
@@ -304,7 +313,7 @@ class _RecordingKraken:
 @pytest.fixture
 def fake_kraken(monkeypatch):
     recorder = _RecordingKraken()
-    for name in ("install_extension", "update_extension_to_version", "enable_extension"):
+    for name in ("install_extension", "enable_extension"):
         monkeypatch.setattr(provisioning.kraken, name, getattr(recorder, name))
     return recorder
 
@@ -361,19 +370,19 @@ def test_an_unreadable_env_is_flagged_rather_than_silently_dropped(fake_kraken):
     assert any("WARNING" in line for line in logged)
 
 
-def test_a_tag_only_update_does_not_touch_permissions(fake_kraken):
-    provisioning.apply_plan(
-        "blueos.local", provisioning.audit(_boat(tag="0.1.0")), lambda _: None
+def test_updating_an_older_boat_keeps_its_token_and_sends_the_current_tag(fake_kraken):
+    permissions = extension_settings.read_docker_permissions()
+    older = _boat(
+        tag="0.9.0",
+        user_permissions_raw=json.dumps({**permissions, "Env": ["CADDIS_API_TOKEN=s3cret"]}),
     )
 
-    assert fake_kraken.calls == [
-        (
-            "update",
-            "blueos.local",
-            extension_settings.EXTENSION_IDENTIFIER,
-            extension_settings.read_extension_version(),
-        )
-    ]
+    provisioning.apply_plan("blueos.local", provisioning.audit(older), lambda _: None)
+
+    ((action, _, source),) = fake_kraken.calls
+    assert action == "install"
+    assert source["tag"] == extension_settings.read_extension_version()
+    assert "CADDIS_API_TOKEN=s3cret" in json.loads(source["user_permissions"])["Env"]
 
 
 def test_a_healthy_boat_is_left_alone(fake_kraken):

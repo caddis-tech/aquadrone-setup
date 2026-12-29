@@ -57,7 +57,9 @@ The window has two steps, top to bottom:
      asks, and then does it. It always sends the complete permissions block:
      Kraken has no partial update, so anything left out is access the container
      loses. Anything a boat already had in its `Env`, including its token, is
-     carried back over unread.
+     carried back over unread. A boat on an older version is reinstalled at the
+     current one. A boat on a newer version than this tool knows is reported and
+     left alone: get the latest DroneSetup first.
    - **Generate Settings JSON** is the manual path, and still the only way to
      deliver a token: paste the unit's caddis-api token (from caddis-api admin
      → Devices), click the button, and paste the result with the
